@@ -31,7 +31,7 @@ class FileFlowWorker:
         self.stop = asyncio.Event()
 
     async def notify(self, job):
-        event = {
+        payload = {
             "type": "job_update",
             "job_id": job.id,
             "user_id": job.user_id,
@@ -41,7 +41,7 @@ class FileFlowWorker:
         }
         try:
             async with asyncio.timeout(1):
-                await self.client.publish(CHANNEL, json.dumps(event))
+                await self.client.publish(CHANNEL, json.dumps(payload))
         except (RedisError, TimeoutError, OSError):
             event("progress_deferred", job_id=job.id, worker_id=self.worker_id)
 

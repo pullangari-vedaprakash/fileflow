@@ -377,3 +377,19 @@ async def test_missing_legacy_input_is_terminal(user, monkeypatch):
     with pytest.raises(RuntimeError, match="Managed worker disabled"):
         await worker.run()
     await worker.client.aclose()
+
+
+async def test_notification_outage_keeps_rest_fallback(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from redis.exceptions import RedisError
+
+    worker = FileFlowWorker()
+    monkeypatch.setattr(worker.client, "publish", AsyncMock(side_effect=RedisError()))
+    await worker.notify(
+        SimpleNamespace(
+            id=1, user_id=1, status="PROCESSING", progress=20, error_message=None
+        )
+    )
+    await worker.client.aclose()
