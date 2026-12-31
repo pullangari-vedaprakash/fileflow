@@ -1,5 +1,6 @@
 import os
 import sys
+
 import pytest
 from sqlalchemy import inspect, select
 
@@ -7,8 +8,8 @@ backend_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "ba
 if backend_path not in sys.path:
     sys.path.insert(0, backend_path)
 
-from database import engine, Base, async_session, init_db
-from models import User, File, Job, ProcessingResult, Worker, JobStatus, Priority
+from database import async_session, engine, init_db
+from models import File, Job, JobStatus, Priority, ProcessingResult, User, Worker
 
 
 @pytest.mark.asyncio
@@ -100,3 +101,17 @@ async def test_model_crud_and_cascade():
         # Verify cascade
         check_job = await session.execute(select(Job).where(Job.id == job_id))
         assert check_job.scalar_one_or_none() is None
+
+
+def test_neon_transport_verifies_peer():
+    import ssl
+
+    from database import connection_settings
+
+    url, options = connection_settings(
+        "postgresql+asyncpg://example.invalid/db?sslmode=require&channel_binding=require"
+    )
+    assert "?" not in url
+    assert options["ssl"].verify_mode == ssl.CERT_REQUIRED
+    assert options["ssl"].check_hostname
+    assert connection_settings("postgresql+asyncpg://localhost/db")[1] == {}

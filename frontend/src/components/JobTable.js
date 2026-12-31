@@ -54,7 +54,7 @@ export default function JobTable({ jobs, onCancel, onRetry, actionLoadingId }) {
                     </div>
                   </td>
                   <td className="py-3.5 px-4 text-xs text-gray-500">
-                    {new Date(job.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                    {new Date(job.created_at+'Z').toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                   </td>
                   <td className="py-3.5 px-4 text-right space-x-2">
                     <Link
@@ -74,13 +74,13 @@ export default function JobTable({ jobs, onCancel, onRetry, actionLoadingId }) {
                       </button>
                     )}
 
-                    {job.status === 'FAILED' && onRetry && (
+                    {job.status === 'FAILED' && job.error_message !== 'INPUT_NOT_FOUND' && onRetry && (
                       <button
                         onClick={() => onRetry(job.id)}
                         disabled={isLoading}
                         className="inline-flex items-center text-xs font-semibold text-rose-600 hover:text-rose-800 disabled:opacity-50"
                       >
-                        Retry ({job.retry_count || 0}/3)
+                        Retry
                       </button>
                     )}
                   </td>

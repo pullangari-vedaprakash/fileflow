@@ -1,16 +1,17 @@
 import os
 import sys
+
 import pytest
-from httpx import AsyncClient, ASGITransport
+from httpx import ASGITransport, AsyncClient
 
 backend_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "backend"))
 if backend_path not in sys.path:
     sys.path.insert(0, backend_path)
 
-from main import app
 from database import async_session, init_db
+from main import app
 from models import User
-from sqlalchemy import select, delete
+from sqlalchemy import delete
 
 
 @pytest.mark.asyncio
@@ -36,7 +37,7 @@ async def test_auth_flow():
         data = reg_res.json()
         assert "access_token" in data
         assert data["token_type"] == "bearer"
-        token = data["access_token"]
+        assert data["access_token"]
 
         # 3. Duplicate register should fail with 400
         dup_res = await client.post(

@@ -7,7 +7,7 @@ export default function JobsPage({ jobs, onCancelJob, onRetryJob, actionLoadingI
   const [filter, setFilter] = useState('ALL');
 
   const filteredJobs = jobs.filter((job) => {
-    if (filter === 'ACTIVE') return job.status === 'QUEUED' || job.status === 'PROCESSING';
+    if (filter === 'ACTIVE') return job.status === 'RETRY_WAIT' || job.status === 'QUEUED' || job.status === 'PROCESSING';
     if (filter === 'COMPLETED') return job.status === 'COMPLETED';
     if (filter === 'FAILED') return job.status === 'FAILED';
     if (filter === 'CANCELLED') return job.status === 'CANCELLED';
@@ -20,7 +20,7 @@ export default function JobsPage({ jobs, onCancelJob, onRetryJob, actionLoadingI
         <div>
           <h1 className="text-2xl font-bold text-gray-900 tracking-tight">Processing Queue</h1>
           <p className="text-sm text-gray-500 mt-1">
-            Real-time trace of scheduled operations, state transitions, and worker heartbeats
+            Filter your jobs and open one to review its history or results.
           </p>
         </div>
         <Link
@@ -32,12 +32,12 @@ export default function JobsPage({ jobs, onCancelJob, onRetryJob, actionLoadingI
       </div>
 
       {/* Filter Tabs */}
-      <div className="flex border-b border-gray-200 gap-6 text-sm font-medium">
+      <div className="flex flex-wrap border-b border-gray-200 gap-6 text-sm font-medium">
         {[
           { id: 'ALL', label: 'All Jobs', count: jobs.length },
-          { id: 'ACTIVE', label: 'Active', count: jobs.filter((j) => j.status === 'QUEUED' || j.status === 'PROCESSING').length },
+          { id: 'ACTIVE', label: 'Active', count: jobs.filter((j) => j.status === 'RETRY_WAIT' || j.status === 'QUEUED' || j.status === 'PROCESSING').length },
           { id: 'COMPLETED', label: 'Completed', count: jobs.filter((j) => j.status === 'COMPLETED').length },
-          { id: 'FAILED', label: 'Failed', count: jobs.filter((j) => j.status === 'FAILED').length },
+          { id: 'FAILED', label: 'Failed (DLQ)', count: jobs.filter((j) => j.status === 'FAILED').length },
           { id: 'CANCELLED', label: 'Cancelled', count: jobs.filter((j) => j.status === 'CANCELLED').length },
         ].map((tab) => (
           <button
@@ -54,6 +54,7 @@ export default function JobsPage({ jobs, onCancelJob, onRetryJob, actionLoadingI
         ))}
       </div>
 
+      {filter === 'FAILED' && <p className="text-sm text-slate-600">Automatic processing has stopped. Open a job to inspect its attempts and retry after fixing the cause.</p>}
       {filteredJobs.length === 0 ? (
         <EmptyState
           title={`No ${filter.toLowerCase()} jobs found`}

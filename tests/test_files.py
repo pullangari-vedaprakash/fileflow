@@ -1,16 +1,17 @@
 import os
 import sys
-import pytest
 from io import BytesIO
+
+import pytest
+from httpx import ASGITransport, AsyncClient
 from PIL import Image
-from httpx import AsyncClient, ASGITransport
 
 backend_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "backend"))
 if backend_path not in sys.path:
     sys.path.insert(0, backend_path)
 
-from main import app
 from database import init_db
+from main import app
 from storage import storage
 
 
@@ -23,15 +24,11 @@ def create_test_image(format="PNG"):
 
 
 def create_test_pdf():
-    # Minimal valid PDF header and trailer
-    pdf_bytes = (
-        b"%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n"
-        b"2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n"
-        b"3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>\nendobj\n"
-        b"xref\n0 4\n0000000000 65535 f\n0000000010 00000 n\n0000000060 00000 n\n0000000117 00000 n\n"
-        b"trailer\n<< /Size 4 /Root 1 0 R >>\nstartxref\n190\n%%EOF"
-    )
-    return pdf_bytes
+    import pymupdf
+
+    with pymupdf.open() as doc:
+        doc.new_page()
+        return doc.tobytes()
 
 
 @pytest.mark.asyncio
@@ -67,12 +64,14 @@ async def test_file_upload_and_validation():
         file_a_id = png_json["id"]
 
         # Verify binary is in object storage
-        from models import File
         from database import async_session
+        from models import File
         from sqlalchemy import select
 
         async with async_session() as session:
-            f = (await session.execute(select(File).where(File.id == file_a_id))).scalar_one()
+            f = (
+                await session.execute(select(File).where(File.id == file_a_id))
+            ).scalar_one()
             downloaded = storage.download_file(f.storage_key)
             assert len(downloaded) == len(png_data)
 
@@ -123,5 +122,7 @@ async def test_file_upload_and_validation():
         token_b = res_b.json()["access_token"]
         headers_b = {"Authorization": f"Bearer {token_b}"}
 
-        res_unauthorized = await client.get(f"/api/files/{file_a_id}", headers=headers_b)
+        res_unauthorized = await client.get(
+            f"/api/files/{file_a_id}", headers=headers_b
+        )
         assert res_unauthorized.status_code == 404

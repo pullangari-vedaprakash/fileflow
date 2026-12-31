@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>FileFlow | Operations</title>
+<style>
+body{font:16px system-ui;background:#101929;color:#edf5ff;max-width:1100px;margin:auto;padding:4vw}
+h1{letter-spacing:-1px}small,footer{color:#abbdd5}input,button{padding:12px;border-radius:6px;border:0;margin:4px}
+button{background:#70ecd4;color:#133147;cursor:pointer}section{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin:24px 0}
+article{background:#1d2c44;border-radius:10px;padding:18px}strong{display:block;font-size:30px;color:#70ecd4}
+</style>
+<h1>FileFlow / Operations</h1>
+<form><input type=password placeholder="Operator token" aria-label="Operator token" autocomplete=off required><button>Connect</button></form>
+<button hidden id="disconnect">Disconnect</button>
+<p role=status>Operator access required</p><section></section>
+<footer>Refresh every 5 seconds · API counters cover this process since startup, including probes. Job counts cover the database. Wait measures time to first claim. Attempt time includes failed work. Ratios show zero with no samples.</footer>
+<script>
+const form=document.querySelector('form'), grid=document.querySelector('section'), statusLine=document.querySelector('p'), exit=document.querySelector('#disconnect')
+let session
+function end(message){
+ session?.abort(); session=null; grid.replaceChildren(); form.hidden=false; exit.hidden=true; statusLine.textContent=message
+}
+exit.onclick=()=>end('Disconnected')
+form.onsubmit=async e=>{
+ e.preventDefault()
+ const token=form.elements[0].value
+ form.reset(); form.hidden=true; exit.hidden=false
+ session=new AbortController()
+ const {signal}=session
+ async function update(){
+ try{
+ const r=await fetch('/ops/data',{signal,headers:{Authorization:'Bearer '+token}})
+ if(!r.ok)throw Error()
+ const data=await r.json()
+ if(signal.aborted)return
+ grid.replaceChildren(...Object.entries(data).map(([k,v])=>{
+ const card=document.createElement('article'),number=document.createElement('strong')
+ card.textContent=k.replaceAll('_',' ')
+ number.textContent=k.endsWith('ratio')?(100*v).toFixed(1)+'%':v.toLocaleString(undefined,{maximumFractionDigits:3})
+ card.append(number);return card
+ }))
+ statusLine.textContent='Updated '+new Date().toLocaleTimeString()
+ setTimeout(()=>{if(!signal.aborted)update()},5000)
+ }catch{if(!signal.aborted)end('Access denied or service unavailable')}
+ }
+ await update()
+}
+</script></html>

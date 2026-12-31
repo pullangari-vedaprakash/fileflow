@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
-import api, { WS_URL } from './api';
+import FilesPage from './pages/FilesPage';
+import api, { WS_URL, currentToken, setAccess, refresh } from './api';
 import Navbar from './components/Navbar';
 import Sidebar from './components/Sidebar';
 import LoginPage from './pages/LoginPage';
@@ -11,122 +12,132 @@ import JobsPage from './pages/JobsPage';
 import JobDetailPage from './pages/JobDetailPage';
 
 export default function App() {
-  const [token, setToken] = useState(localStorage.getItem('token'));
+  const [token, setToken] = useState(null);
+  const [ready, setReady] = useState(false);
   const [user, setUser] = useState(null);
+  const [live, setLive] = useState(false);
   const [jobs, setJobs] = useState([]);
   const [actionLoadingId, setActionLoadingId] = useState(null);
-  const wsRef = useRef(null);
-
-  // Fetch current user details
+  const [error, setError] = useState('');
+  const sequence = useRef(0);
+  const handleLoginSuccess = (value) => {
+    setAccess(value);
+    setToken(value);
+  };
   useEffect(() => {
-    if (token) {
-      api.get('/auth/me')
-        .then((res) => setUser(res.data))
-        .catch(() => {
-          localStorage.removeItem('token');
-          setToken(null);
-          setUser(null);
-        });
-    }
+    localStorage.removeItem('token');
+    refresh()
+      .then(handleLoginSuccess)
+      .catch(() => {})
+      .finally(() => setReady(true));
+  }, []);
+  useEffect(() => {
+    if (token)
+      api
+        .get('/auth/me')
+        .then((r) => setUser(r.data))
+        .catch(() => setError('Unable to load your profile'));
   }, [token]);
 
-  // Fetch initial job list
   const fetchJobs = useCallback(async () => {
     if (!token) return;
+    const version = ++sequence.current;
     try {
-      const res = await api.get('/jobs/');
-      setJobs(res.data);
-    } catch (err) {
-      console.error('Failed to fetch jobs:', err);
+      let all = [],
+        batch;
+      do {
+        batch = (await api.get('/jobs/', { params: { limit: 100, offset: all.length } })).data;
+        if (version !== sequence.current) return;
+        all = all.concat(batch);
+      } while (batch.length === 100);
+      setJobs(all);
+      setError('');
+    } catch {
+      setError('Unable to refresh jobs. Retrying automatically.');
     }
   }, [token]);
 
   useEffect(() => {
-    if (token) {
-      fetchJobs();
-    }
-  }, [token, fetchJobs]);
-
-  // Real-time WebSocket connection
-  useEffect(() => {
     if (!user?.id) return;
-
-    const wsUrl = `${WS_URL}/ws/${user.id}`;
-    let ws;
-    let reconnectTimer;
-
+    let stopped = false,
+      ws,
+      retry;
     const connect = () => {
-      ws = new WebSocket(wsUrl);
-
-      ws.onopen = () => {
-        console.log('[WebSocket] Connected for live job progress updates');
-      };
-
-      ws.onmessage = (event) => {
-        try {
-          const data = JSON.parse(event.data);
-          if (data.type === 'job_update') {
-            setJobs((prev) =>
-              prev.map((j) =>
-                j.id === data.job_id
-                  ? {
-                      ...j,
-                      status: data.status,
-                      progress: data.progress != null ? data.progress : j.progress,
-                      error_message: data.error != null ? data.error : j.error_message,
-                    }
-                  : j
-              )
-            );
-          }
-        } catch (err) {
-          console.error('[WebSocket] Parse error:', err);
+      if (stopped) return;
+      ws = new WebSocket(WS_URL + '/ws/' + user.id);
+      const openingToken = currentToken();
+      ws.onopen = () => ws.send(openingToken);
+      ws.onmessage = ({ data }) => {
+        if (stopped) return;
+        const event = JSON.parse(data);
+        if (event.type === 'ready') {
+          setLive(true);
+          fetchJobs();
+        }
+        if (event.type === 'job_update') {
+          setJobs((prev) =>
+            prev.map((j) =>
+              j.id === event.job_id
+                ? {
+                    ...j,
+                    status: event.status,
+                    progress: event.progress,
+                    error_message: event.error,
+                  }
+                : j,
+            ),
+          );
+          if (['COMPLETED', 'FAILED', 'QUEUED'].includes(event.status)) fetchJobs();
         }
       };
-
-      ws.onclose = () => {
-        console.log('[WebSocket] Disconnected. Reconnecting in 3s...');
-        reconnectTimer = setTimeout(connect, 3000);
+      ws.onclose = async (e) => {
+        if (stopped) return;
+        setLive(false);
+        if (e.code === 4001 && openingToken === currentToken()) {
+          try {
+            await refresh();
+          } catch {
+            window.location.assign('/login');
+            return;
+          }
+        }
+        retry = setTimeout(connect, 3000);
       };
-
-      ws.onerror = (err) => {
-        console.error('[WebSocket] Error:', err);
-        ws.close();
-      };
-
-      wsRef.current = ws;
     };
-
+    fetchJobs();
     connect();
-
+    const poll = setInterval(fetchJobs, 20000);
     return () => {
-      clearTimeout(reconnectTimer);
-      if (ws) ws.close();
+      stopped = true;
+      clearInterval(poll);
+      clearTimeout(retry);
+      ws?.close();
     };
-  }, [user?.id]);
+  }, [user?.id, fetchJobs]);
 
-  const handleLoginSuccess = (newToken) => {
-    localStorage.setItem('token', newToken);
-    setToken(newToken);
-  };
-
-  const handleLogout = () => {
-    localStorage.removeItem('token');
+  const handleLogout = async () => {
+    try {
+      await api.post('/auth/logout');
+    } catch {
+      setError('Sign out failed. Please try again.');
+      return;
+    }
+    sequence.current++;
+    setAccess(null);
     setToken(null);
     setUser(null);
     setJobs([]);
-    if (wsRef.current) {
-      wsRef.current.close();
-    }
+    setLive(false);
+    setError('');
   };
+
+  if (!ready) return <p className="p-8">Opening workspace…</p>;
 
   const handleCancelJob = async (jobId) => {
     setActionLoadingId(jobId);
     try {
-      await api.post(`/jobs/${jobId}/cancel`);
-      setJobs((prev) =>
-        prev.map((j) => (j.id === jobId ? { ...j, status: 'CANCELLED' } : j))
-      );
+      const res = await api.post(`/jobs/${jobId}/cancel`);
+      setJobs((prev) => prev.map((j) => (j.id === jobId ? res.data : j)));
     } catch (err) {
       alert(err.response?.data?.detail || 'Failed to cancel job');
     } finally {
@@ -138,13 +149,7 @@ export default function App() {
     setActionLoadingId(jobId);
     try {
       const res = await api.post(`/jobs/${jobId}/retry`);
-      setJobs((prev) =>
-        prev.map((j) =>
-          j.id === jobId
-            ? { ...j, status: 'QUEUED', retry_count: res.data.retry_count, progress: 0 }
-            : j
-        )
-      );
+      setJobs((prev) => prev.map((j) => (j.id === jobId ? res.data : j)));
     } catch (err) {
       alert(err.response?.data?.detail || 'Failed to retry job');
     } finally {
@@ -153,19 +158,29 @@ export default function App() {
   };
 
   const handleJobCreated = (newJob) => {
-    setJobs((prev) => [newJob, ...prev]);
+    setJobs((prev) => [newJob, ...prev.filter((j) => j.id !== newJob.id)]);
+    fetchJobs();
   };
 
   return (
     <BrowserRouter>
       <div className="min-h-screen bg-slate-50 flex flex-col font-sans text-gray-900">
-        <Navbar user={user} onLogout={handleLogout} />
+        <Navbar live={live} user={user} onLogout={handleLogout} />
 
-        <div className="flex flex-1">
+        <div className="flex flex-col md:flex-row flex-1">
           {token && <Sidebar />}
 
           <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl mx-auto w-full">
+            {error && (
+              <p className="mb-4 text-rose-700" role="alert">
+                {error}
+              </p>
+            )}
             <Routes>
+              <Route
+                path="/files"
+                element={token ? <FilesPage /> : <Navigate to="/login" replace />}
+              />
               <Route
                 path="/login"
                 element={

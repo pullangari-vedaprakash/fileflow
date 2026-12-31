@@ -6,3 +6,10 @@ frontend/build/
 __pycache__/
 *.pyc
 .pytest_cache/
+.env.cloud-check
+.env.*
+!.env.example
+.private/
+*.dump
+*.dpapi
+*.backup

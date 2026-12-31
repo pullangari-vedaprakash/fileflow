@@ -1,0 +1,8 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+body {background:#f6f8fc;color:#152342}
+button:disabled {cursor:not-allowed;opacity:.55}
+input:focus-visible,button:focus-visible,a:focus-visible {outline:3px solid #90afff;outline-offset:2px}
+main {min-width:0}
+@media (max-width:640px) { h1 {overflow-wrap:anywhere} }

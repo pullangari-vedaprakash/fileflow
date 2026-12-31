@@ -1,288 +1,110 @@
 # FileFlow
 
-Distributed asynchronous file-processing platform with priority scheduling + dynamic aging, worker failure recovery, and real-time WebSocket progress updates.
+FileFlow processes JPG, PNG, WebP and PDF files in background workers. Submit a job, choose priority, follow live progress and download the generated results. PostgreSQL records ownership and job history, Redis schedules work and broadcasts progress, and S3-compatible storage holds file contents.
 
----
+[Final local audit](reports/FINAL_ACCEPTANCE.md) · [Phase 3](reports/PHASE_3_ACCEPTANCE.md) · [Benchmarks](docs/BENCHMARKS.md) · [Phase 2 acceptance](reports/PHASE_2_ACCEPTANCE.md) · [Audit](reports/AUDIT.md) · [Phase 1 evidence](reports/PHASE_1_ACCEPTANCE.md) · [Architecture](docs/ARCHITECTURE.md) · [Decisions](docs/DECISIONS.md) · [Roadmap](ROADMAP.md)
 
-## 1. What FileFlow Is
+## Run locally with Docker Desktop
 
-**FileFlow** is a production-style distributed asynchronous processing system designed to handle heavy media transformations (image resizing, compression, thumbnail generation, PDF text extraction, and first-page previews) reliably across a decoupled control plane (FastAPI) and scalable data plane (Python Workers).
+From the repository root, use the explicit local environment file so Compose never interpolates the managed .env. No cloud credentials are required.
 
-Unlike toy CRUD apps, FileFlow implements:
-- **Priority Aging**: Mathematical linear aging algorithm preventing low-priority starvation.
-- **Worker Heartbeat & Fault Tolerance**: Automatic detection of dead workers and safe, distributed requeuing.
-- **Idempotent Job Claiming**: Atomic state transitions protecting against duplicate message delivery.
-- **Real-Time Live Progress**: Redis Pub/Sub bridged to WebSockets for sub-second browser telemetry.
-- **Object Storage Abstraction**: S3-compatible signed URL downloads for zero-overhead binary transfers.
-
----
-
-## 2. Architecture & Diagram
-
-```
-                                  +--------------------------+
-                                  |      React Frontend      |
-                                  |  (Modular SaaS Dashboard)|
-                                  +-------------+------------+
-                                                |
-                               HTTP REST / Auth | WebSocket (/ws/{user_id})
-                                                v
-                                  +--------------------------+
-                                  |     FastAPI Backend      |
-                                  |   (Control & Validation) |
-                                  +-----+-------+-------+----+
-                                        |       |       |
-                 +----------------------+       |       +----------------------+
-                 v                              v                              v
-      +----------------------+       +----------------------+       +----------------------+
-      | PostgreSQL (Neon/DB) |       | Redis (Upstash/Local)|       | Object Store (R2/S3) |
-      | - Metadata & State   |       | - Priority Queue     |       | - Original Files     |
-      | - Indexes & Cascades |       | - Pub/Sub Progress   |       | - Processed Artifacts|
-      | - Worker Registry    |       | - Distributed Locks  |       | - Presigned URLs     |
-      +----------------------+       +----------+-----------+       +----------+-----------+
-                 ^                              |                              |
-                 |                              | ZPOPMAX                      | Binaries
-                 |                              v                              v
-                 |               +---------------------------------------------+
-                 +---------------+            Python Worker Engine             |
-                  Heartbeats /   | - Scheduler (Aging Score Evaluation)        |
-                  State Updates  | - Heartbeat Service (10s intervals)         |
-                                 | - Recovery Service (Redis Lock guarded)     |
-                                 | - Processors:                               |
-                                 |     * ImageProcessor (Resize/Compress/Thumb)|
-                                 |     * PDFProcessor (Text/Preview)           |
-                                 +---------------------------------------------+
+```powershell
+docker compose --env-file compose.local.env up --build -d --wait
+docker compose --env-file compose.local.env ps
 ```
 
----
+Open [the app](http://localhost:3000) or [interactive API documentation](http://localhost:58080/docs). Register a throwaway local account with an eight-character or longer password. Try a PNG with all three operations, then a PDF with text and preview. Use synthetic inputs. The local S3 emulator and development keys are for loopback only.
 
-## 3. Request Flow
-
-1. **User Authentication**: Client authenticates via `POST /api/auth/login` to obtain an encrypted JWT.
-2. **Binary Upload**: Client uploads a file (`JPG`, `PNG`, `WebP`, or `PDF`) to `POST /api/files/upload`. File binary is validated for magic bytes, sanitized, and stored directly in Object Storage (`users/{user_id}/files/{uuid}.ext`). Metadata is written to PostgreSQL.
-3. **Job Dispatch**: Client submits `POST /api/jobs/` specifying operations and priority (`HIGH`, `NORMAL`, `LOW`). The job is saved as `QUEUED` in PostgreSQL and enqueued into a Redis Sorted Set with its calculated scheduling score.
-4. **Worker Processing**:
-   - Worker pops highest-scoring job via `ZPOPMAX`.
-   - Atomically claims the job (`UPDATE jobs SET status='PROCESSING' WHERE status='QUEUED'`).
-   - Streams progress updates (0%, 30%, 60%, 100%) to Redis Pub/Sub.
-   - Saves processed deliverables to Object Storage and stores records in `results`.
-   - Updates PostgreSQL status to `COMPLETED`.
-5. **Real-time Updates**: FastAPI's background subscriber receives Pub/Sub updates and pushes JSON events down the active WebSocket connection to the browser.
-6. **Result Retrieval**: Client fetches generated artifacts via `GET /api/results/{id}/download`, receiving a direct presigned URL.
-
----
-
-## 4. Job Lifecycle State Machine
-
-```
-              +-----------------------------------------------+
-              |                                               |
-              v                                               |
-          [QUEUED] ---------(Worker Claim)---------> [PROCESSING]
-              |                                               |
-              | (User Cancel)                      +----------+----------+
-              v                                    v                     v
-          [CANCELLED]                         [COMPLETED]             [FAILED]
-                                                                         |
-                                                                         | (Retry if retries < 3)
-                                                                         +---------> [QUEUED]
+```powershell
+docker compose --env-file compose.local.env stop
 ```
 
-- **Valid Transitions**:
-  - `QUEUED -> PROCESSING`
-  - `PROCESSING -> COMPLETED`
-  - `PROCESSING -> FAILED`
-  - `QUEUED -> CANCELLED`
-  - `FAILED -> QUEUED`
-- **Invalid Transitions (Guarded)**:
-  - `COMPLETED -> PROCESSING` (Blocked)
-  - `CANCELLED -> PROCESSING` (Blocked)
-  - `CANCELLED -> QUEUED` (Blocked; cancelled jobs cannot be retried)
+Use the same up command to resume. Add `--scale worker=2` to run two replicas. Each defaults to two concurrent slots. Configure WORKER_CONCURRENCY and other local overrides in the shared local service environment in docker-compose.yml. Keep NAMESPACE, bucket and database consistent across replicas. Never share a namespace with another database. Stop Phase 1 workers before the revision 003 upgrade. The new scheduler uses fresh namespaced Redis keys and rebuilds them from SQL.
 
----
+Development runs PostgreSQL 17, Redis 7, S3Mock, the API, one Python worker and nginx. Compose runs migrations before API startup. The storage client uses the internal endpoint for reads and writes and signs browser links against localhost port 55008. Keep local volumes and avoid mixing this project with older Compose databases.
 
-## 5. Priority Scheduling & Mathematical Aging Algorithm
+## Test profile
 
-Pure priority queues starve low-priority tasks indefinitely when high-priority tasks continuously arrive. FileFlow implements linear priority aging:
+Stop the development stack before the browser run because both use ports 3000 and 58080. The integration profile uses isolated loopback ports 55439, 56389, 56390 and 55009. It uses Moto for S3. tests/local.py and tests/sandbox.py force local settings, bypass .env loading and create a fresh database, bucket and Redis namespace per suite. The upgrade check uses the persistent local test database. Test accounts, jobs and objects are disposable and can accumulate between runs. Do not point these ports at other services.
 
-### Formula
-At any evaluation moment $t$:
-$$\text{Effective Priority}(t) = \text{priority\_weight} + \alpha \times (t - t_{\text{created}})$$
+Use Python 3.12, Node 22.14 or later, Chrome and Docker Compose. PowerShell commands assume a virtual environment named .venv. Create it with python -m venv .venv only if it does not exist.
 
-Factoring out the common term $\alpha \times t$:
-$$\text{Effective Priority}(t) = [\text{priority\_weight} - \alpha \times t_{\text{created}}] + \alpha \times t$$
-
-Since $\alpha \times t$ increases at the exact same rate for all items in the queue, the sorting order is mathematically preserved by the static ranking score:
-$$\text{Ranking Score} = \text{priority\_weight} - (\alpha \times t_{\text{created}})$$
-
-- **Priority Weights**:
-  - `HIGH`: 100
-  - `NORMAL`: 50
-  - `LOW`: 20
-- **Aging Rate ($\alpha$)**: 1.0 point per second waited.
-
-#### Proof of Starvation Prevention:
-Suppose:
-- **Job A** (`LOW`, weight 20) arrives at $T = 0$.
-- **Job B** (`HIGH`, weight 100) arrives at $T = 90$.
-
-At $T = 90$:
-- Job A has waited 90 seconds. Its effective score is $20 + (1.0 \times 90) = 110$.
-- Job B has just arrived. Its effective score is $100 + (1.0 \times 0) = 100$.
-- **Outcome**: $110 > 100 \implies$ Job A is popped before Job B. Starvation is prevented.
-
----
-
-## 6. Retry System
-
-- Maximum automatic/manual retries: **3**.
-- On worker processing failure:
-  - If `retry_count < max_retries`: automatically increments `retry_count += 1`, resets `progress = 0.0`, sets status to `QUEUED`, and re-enqueues into Redis with its original creation timestamp to preserve its aged priority.
-  - If `retry_count >= max_retries`: marked `FAILED` with explicit error message.
-- User manual retry (`POST /api/jobs/{id}/retry`):
-  - Only allowed for `FAILED` jobs.
-  - Checks `retry_count < max_retries` (4th retry rejected with HTTP 400).
-
----
-
-## 7. Worker Heartbeat & Safe Stale Recovery
-
-- **Heartbeat Service**: Every 10 seconds, each worker writes `worker_id`, `status` (`BUSY` or `IDLE`), `current_job_id`, and `last_heartbeat` to PostgreSQL.
-- **Distributed Stale Recovery**: Every 30 seconds, workers run a recovery cycle protected by a Redis distributed lock (`SET recovery_lock <worker_id> NX EX 25`) to prevent race conditions across multiple worker instances.
-- If a worker's heartbeat is older than 60 seconds and its status is `BUSY`:
-  1. The assigned job is inspected.
-  2. If recoverable (`retry_count < max_retries`), `retry_count` is incremented and the job is re-enqueued.
-  3. If unrecoverable, the job is marked `FAILED`.
-  4. The dead worker record is marked `DEAD`.
-
----
-
-## 8. Idempotency
-
-- **Atomic State Claiming**: Workers do not rely on Redis pop alone. When popping a job, they execute:
-  ```sql
-  UPDATE jobs SET status = 'PROCESSING', started_at = NOW(), progress = 0.0
-  WHERE id = :job_id AND status = 'QUEUED';
-  ```
-  If `rowcount == 0`, another worker already claimed the job or it was cancelled. The worker safely aborts.
-- **Idempotent Artifact Storage**: If a retried job runs again, previous records in `results` are atomically deleted before new results are inserted.
-
----
-
-## 9. Real-Time WebSocket Progress
-
-```text
-Worker (Pushes update) -> Redis Pub/Sub ('job_updates') -> FastAPI (Background subscriber) -> WebSocket (/ws/{user_id}) -> React Client
-```
-Progress updates update live without page reload at key transformation checkpoints (0%, 30%, 60%, 100%).
-
----
-
-## 10. Database Schema
-
-PostgreSQL tables with appropriate indexes:
-
-- **`users`**: `id`, `email`, `password_hash`, `created_at`
-- **`files`**: `id`, `user_id`, `original_name`, `storage_key`, `mime_type`, `extension`, `size`, `created_at`, `updated_at`, `deleted`
-  - *Indexes*: `(user_id, created_at DESC)`
-- **`jobs`**: `id`, `user_id`, `file_id`, `operations`, `priority`, `status`, `progress`, `retry_count`, `max_retries`, `error_message`, `created_at`, `started_at`, `completed_at`, `updated_at`
-  - *Indexes*: `(user_id, created_at DESC)`, `(status, created_at)`, `(priority, created_at)`
-- **`results`**: `id`, `job_id`, `type`, `storage_key`, `file_name`, `result_metadata`, `created_at`
-  - *Indexes*: `job_id`
-- **`workers`**: `id`, `status`, `current_job_id`, `last_heartbeat`, `created_at`
-  - *Indexes*: `(last_heartbeat, status)`
-
----
-
-## 11. Local Setup
-
-### Prerequisites
-- Python 3.12+
-- Node.js 18+
-- Docker & Docker Compose (or access to PostgreSQL, Redis, MinIO/S3)
-
-### Quickstart with Docker Compose
-```bash
-# 1. Start all services (PostgreSQL, Redis, MinIO, Backend, Worker, Frontend)
-docker-compose up --build -d
-
-# Frontend: http://localhost:3000
-# Backend API: http://localhost:8000/docs
-# MinIO Console: http://localhost:9001 (minioadmin / minioadmin123)
+```powershell
+.venv/Scripts/python.exe -m pip install -r tests/requirements.txt
+docker compose --env-file compose.local.env -p fileflow-tests -f compose.test.yaml up -d --wait
+.venv/Scripts/python.exe -m tests.migrate
+.venv/Scripts/python.exe -m pytest -q
+npm.cmd --prefix frontend ci
+npm.cmd --prefix frontend run lint
+npm.cmd --prefix frontend test
+npm.cmd --prefix frontend run build
+.venv/Scripts/python.exe -m tests.browser
+.venv/Scripts/python.exe -m tests.cluster
+.venv/Scripts/python.exe -m tests.faults
+docker compose --env-file compose.local.env -p fileflow-tests -f compose.test.yaml stop
 ```
 
-### Manual Development Setup
-```bash
-# 1. Environment file
-cp .env.example .env
+The cluster harness needs local Docker access. It starts two APIs on 58084 and 58085, stops and starts the dedicated redis-fault service, kills a worker it created, and checks overlapping processing, recovery, rate limits and draining. It intentionally leaves one synthetic job pending in its private test database.
 
-# 2. Backend
-cd backend
-python -m venv .venv
-source .venv/bin/activate  # Or on Windows: .venv\Scripts\activate
-pip install -r requirements.txt
-uvicorn main:app --reload --port 8000
+The browser harness starts and stops a static server, API and worker. It tests both pipelines, WebSocket progress, downloads and an API restart. For a separate smoke test with the development stack running, use `python -m tests.compose_smoke` in the activated environment. This creates synthetic data in the development profile.
 
-# 3. Worker (in a separate terminal)
-cd worker
-python worker.py
+To verify concurrent work across two Docker replicas, run the following from the repository root with the browser harness stopped and test dependencies installed.
 
-# 4. Frontend (in a separate terminal)
-cd frontend
-npm install
-npm start
+```powershell
+docker compose --env-file compose.local.env up --build -d --wait --scale worker=2
+.venv/Scripts/python.exe -m tests.compose_smoke --two-workers
+docker compose --env-file compose.local.env stop
 ```
 
----
+The batch submits four jobs, validates ten downloads and queries local PostgreSQL through Compose. It requires four completed attempts and overlapping execution on two distinct worker IDs. Synthetic records and local volumes survive stop.
 
-## 12. Deployment Architecture
+## Managed configuration (awaiting separate approval)
 
-| Component | Target Provider | Free Tier Support |
-|-----------|-----------------|-------------------|
-| **Frontend** | Vercel / Netlify | Free tier static hosting |
-| **Backend** | Render / Railway / Fly.io | Free tier Web Service |
-| **Worker** | Render / Railway / Fly.io | Background Worker |
-| **Database** | Neon.tech / Supabase | Free tier PostgreSQL (Serverless) |
-| **Queue** | Upstash | Free tier Serverless Redis |
-| **Storage** | Cloudflare R2 | 10 GB free monthly S3-compatible |
+Keep all managed probes, changes and deployments on hold. The following notes are for future use only.
 
----
+Preserve existing files. Process variables override the root .env, which overrides backend/.env. See [.env.example](.env.example) for names. Never paste secrets into logs, tickets or frontend variables. The optional `python backend/check_services.py` probe performs schema introspection, Redis TLS PING, a bucket existence check and public HTTP checks. It never starts a worker or runs migrations.
 
-## 13. API Endpoints
+Before any managed upgrade, back up the database, compare schema and indexes, review all migration revisions and test a restored copy. Stop old writers. From backend, `alembic upgrade head` applies migrations to the configured database and `alembic check` compares mapped metadata. Use an approved maintenance window. Existing schemas with different columns require manual review. Startup expects revision 003. There is no destructive downgrade.
 
-| Method | Endpoint | Description | Auth Required |
-|--------|----------|-------------|---------------|
-| `POST` | `/api/auth/register` | Register new user account | No |
-| `POST` | `/api/auth/login` | Login and obtain JWT token | No |
-| `GET` | `/api/auth/me` | Fetch authenticated profile | Yes |
-| `POST` | `/api/files/upload` | Upload binary (magic bytes validation) | Yes |
-| `GET` | `/api/files/` | List authenticated user files | Yes |
-| `GET` | `/api/files/{id}` | Get file metadata | Yes |
-| `POST` | `/api/jobs/` | Dispatch job to priority queue | Yes |
-| `GET` | `/api/jobs/` | List user processing jobs | Yes |
-| `GET` | `/api/jobs/{id}` | Inspect job state & telemetry | Yes |
-| `POST` | `/api/jobs/{id}/retry` | Retry failed job (max 3) | Yes |
-| `POST` | `/api/jobs/{id}/cancel` | Cancel queued job | Yes |
-| `GET` | `/api/jobs/{id}/results`| List processed artifacts with presigned URLs | Yes |
-| `GET` | `/api/results/{id}/download`| Direct presigned download endpoint | Yes |
-| `WS` | `/ws/{user_id}` | WebSocket stream for live progress | Yes |
+For an approved deployment, install backend/requirements.txt, set DEBUG=false, supply a private JWT_SECRET, set MINIO_SECURE=true, use rediss and allow only the exact frontend origin in CORS_ORIGINS. For separate HTTPS sites evaluate COOKIE_SAMESITE=none and browser third-party cookie restrictions. Build React with REACT_APP_API_URL pointing at the public HTTPS API ending in /api. React derives the secure socket URL. The Render blueprint defines the API only. Workers run separately.
 
----
+Once the managed environment is ready, run the API with `uvicorn main:app --no-access-log --port 58080` from backend. A worker can run independently from the root with `python worker/worker.py` after installing worker/requirements.txt. This consumes the configured queue. Only start it intentionally, keep the machine awake and stop it after pending jobs finish. Continuous polling consumes Redis commands. Managed deployment and continuous worker hosting have not been verified.
 
-## 14. Testing
+## API guide
 
-A complete automated test suite is located in `/tests`:
+Use the /api prefix. The older unprefixed REST paths remain available.
 
-```bash
-# Run full suite
-python -m pytest tests/ -v
+| Resource | Calls |
+|---|---|
+| Session | POST auth/register, auth/login, auth/refresh and auth/logout. GET auth/me |
+| Files | POST files/upload with multipart file. GET files/ with q, offset and limit. GET files/count, files/{id} or files/{id}/download. DELETE files/{id} |
+| Direct upload | POST files/presign with name and size, PUT bytes to the returned URL, POST files/complete/{upload_id} with name and size. Only completed uploads produce file IDs |
+| Jobs | POST jobs/. GET jobs/ with state, limit and offset. GET jobs/{id}, jobs/{id}/history, jobs/{id}/attempts or jobs/{id}/results. POST jobs/{id}/retry or jobs/{id}/cancel |
+| Results | GET results/{id}/download for a fresh one-hour link |
+| Progress | Connect to /ws/{user_id} and send the access JWT as the first text frame within five seconds |
+
+Login and registration accept JSON email and password. Use the access token as a Bearer credential. Refresh and logout use the HTTP-only cookie. Session rotation invalidates the previous access token. A missing or inaccessible object returns 404. Invalid operations return 400, model validation errors return 422 and deleting an active input returns 409.
+
+Send an Idempotency-Key header on POST /api/jobs/ and reuse it for retries of the same logical request. Keys are scoped to one owner. Conflicting inputs return 409. The Failed (DLQ) filter opens terminal jobs for history and manual retry. Look at Retry-After on 429 or 503 responses. See [architecture](docs/ARCHITECTURE.md) for retry budgets, cleanup and consistency.
+
+Example job body for an owned image
+
+```json
+{"file_id":42,"operations":["resize","compress","thumbnail"],"priority":"NORMAL","parameters":{"width":800,"height":600,"quality":45,"thumbnail":200}}
 ```
 
-### Test Coverage
-- `tests/test_foundation.py`: Settings, Neon DB, Upstash Redis, Cloudflare R2 connectivity.
-- `tests/test_database.py`: Schema creation, composite indexes, cascades, CRUD.
-- `tests/test_auth.py`: Registration, duplicate prevention, password hashing, JWT expiration, unauthorized access.
-- `tests/test_files.py`: MIME type validation, file signatures (magic bytes), path traversal sanitization, user isolation.
-- `tests/test_jobs.py`: Job dispatch, operation validation, queue synchronization, cancellation, retry limits.
-- `tests/test_scheduling.py`: Priority ordering, mathematical linear aging, starvation prevention.
-- `tests/test_worker.py`: End-to-end ImageProcessor and PDFProcessor execution, atomic claiming, heartbeat, stale worker recovery.
+Choose LOW, NORMAL or HIGH. Resize fits the original aspect ratio within 1–4096 px on each axis. Thumbnail edge accepts 16–1024 px. JPEG quality accepts 10–95. PDF jobs accept extract_text and generate_preview with scale 0.5–3. The upload limit is 50 MiB. Still images are capped at 25 million pixels and unencrypted PDFs at 500 pages.
+
+The [architecture notes](docs/ARCHITECTURE.md) describe priority aging, ownership, cleanup and failure windows. The [original diagram](architecture/architecture.md) is retained for context.
+
+## Operations
+
+The API serves [liveness](http://localhost:58080/health/live), [readiness](http://localhost:58080/health/ready) and an [operator dashboard](http://localhost:58080/ops). Before bringing up the local stack, set MONITOR_TOKEN in the current shell to a separate randomly generated secret with at least 32 printable ASCII characters. Use a password manager. Keep the value out of files, command history and frontend builds. Recreate the backend after changing it. Without this setting the dashboard has no data access.
+
+Enter that token in the dashboard. Counts refresh every five seconds. For Prometheus, configure the API as a scrape target on /metrics and supply the token through a bearer credentials file. The API histogram covers one process. SQL gauges are global and should be read from one replica or deduplicated. Check the operator panel for active workers even when readiness passes.
+
+## Engineering guide
+
+[High-level design](docs/HLD.md) · [Low-level design](docs/LLD.md) · [Database](docs/DATABASE.md) · [API](docs/API.md) · [Security](docs/SECURITY.md) · [Testing](docs/TESTING.md) · [Deployment checklist](docs/DEPLOYMENT.md) · [Interview guide and resume](docs/INTERVIEW_GUIDE.md)
+
+Run `python -m tests.benchmark` separately on the isolated test profile for the eight-user experiment. It updates reports/benchmark.json. The faults suite interrupts the local test database. Run it alone. All reported results are local. Cloud access, migrations, deployment and remote CI remain pending.

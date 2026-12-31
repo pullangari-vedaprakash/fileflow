@@ -1,2 +1,3 @@
-# Add this to worker.py top or set PYTHONPATH
-# For local run: PYTHONPATH=../backend python worker.py
+From the repo root, use python worker/worker.py after migrations.
+The worker loads backend/.env and then root .env by default. Never run a test worker with managed settings.
+Use python -m tests.browser for an isolated worker workflow. See README.md.

@@ -1,6 +1,7 @@
 import React from 'react';
 
 const BADGE_STYLES = {
+  RETRY_WAIT: 'bg-orange-50 text-orange-700 ring-1 ring-orange-600/20',
   QUEUED: 'bg-amber-50 text-amber-700 ring-1 ring-amber-600/20',
   PROCESSING: 'bg-blue-50 text-blue-700 ring-1 ring-blue-600/20 animate-pulse',
   COMPLETED: 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-600/20',

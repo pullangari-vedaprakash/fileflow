@@ -1,5 +1,6 @@
 import os
 import sys
+
 import pytest
 from sqlalchemy import text
 
@@ -10,10 +11,10 @@ for p in (backend_path, worker_path):
     if p not in sys.path:
         sys.path.insert(0, p)
 
+import redis.asyncio as redis
 from config import get_settings
 from database import engine
 from storage import storage
-import redis.asyncio as redis
 
 
 def test_settings_load():
@@ -22,7 +23,10 @@ def test_settings_load():
     assert settings.database_url is not None
     assert settings.redis_url is not None
     assert settings.jwt_secret is not None
-    assert settings.minio_bucket == "fileflow"
+    assert (
+        settings.minio_bucket == settings.namespace
+        and settings.namespace.startswith("ff")
+    )
 
 
 @pytest.mark.asyncio

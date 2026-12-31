@@ -1,10 +1,12 @@
 import uuid
+from collections.abc import Awaitable, Callable
 from io import BytesIO
-from typing import List, Callable, Awaitable, Optional
-from PIL import Image
-from sqlalchemy.ext.asyncio import AsyncSession
+
 from models import ProcessingResult
+from PIL import Image
+from schemas import Parameters
 from storage import storage
+
 from processors.base import BaseProcessor
 
 
@@ -12,14 +14,16 @@ class ImageProcessor(BaseProcessor):
     async def process(
         self,
         file_bytes: bytes,
-        operations: List[str],
+        operations: list[str],
         job_id: int,
-        db: AsyncSession,
-        progress_callback: Optional[Callable[[float], Awaitable[None]]] = None,
-    ) -> List[ProcessingResult]:
-        results: List[ProcessingResult] = []
-        img = Image.open(BytesIO(file_bytes))
-        
+        options: Parameters,
+        progress_callback: Callable[[float], Awaitable[None]] | None = None,
+    ) -> list[ProcessingResult]:
+        results: list[ProcessingResult] = []
+        img = Image.open(BytesIO(file_bytes), formats=("JPEG", "PNG", "WEBP"))
+        if img.width * img.height > 25_000_000:
+            raise ValueError("Image too large")
+
         # Convert paletted or RGBA to RGB for standard JPEG conversion if needed
         if img.mode in ("RGBA", "P"):
             rgb_img = Image.new("RGB", img.size, (255, 255, 255))
@@ -40,15 +44,16 @@ class ImageProcessor(BaseProcessor):
                 await progress_callback(stage_progress)
 
             if op == "resize":
-                # Standard web resize: max 800x600 keeping aspect ratio
                 resized = img.copy()
-                resized.thumbnail((800, 600), Image.Resampling.LANCZOS)
+                resized.thumbnail(
+                    (options.width, options.height), Image.Resampling.LANCZOS
+                )
                 buf = BytesIO()
                 resized.save(buf, format="JPEG", quality=85)
                 buf.seek(0)
                 data = buf.getvalue()
 
-                key = f"results/{job_id}/resize_{uuid.uuid4().hex}.jpg"
+                key = f"results/{job_id}/{self.attempt}/resize_{uuid.uuid4().hex}.jpg"
                 storage.upload_file(key, BytesIO(data), len(data), "image/jpeg")
 
                 results.append(
@@ -57,18 +62,22 @@ class ImageProcessor(BaseProcessor):
                         type="resized",
                         storage_key=key,
                         file_name="resized.jpg",
-                        result_metadata={"width": resized.width, "height": resized.height, "bytes": len(data)},
+                        result_metadata={
+                            "width": resized.width,
+                            "height": resized.height,
+                            "bytes": len(data),
+                        },
                     )
                 )
 
             elif op == "compress":
                 # Aggressive JPEG compression for storage efficiency
                 buf = BytesIO()
-                img.save(buf, format="JPEG", quality=45, optimize=True)
+                img.save(buf, format="JPEG", quality=options.quality, optimize=True)
                 buf.seek(0)
                 data = buf.getvalue()
 
-                key = f"results/{job_id}/compress_{uuid.uuid4().hex}.jpg"
+                key = f"results/{job_id}/{self.attempt}/compress_{uuid.uuid4().hex}.jpg"
                 storage.upload_file(key, BytesIO(data), len(data), "image/jpeg")
 
                 results.append(
@@ -77,20 +86,24 @@ class ImageProcessor(BaseProcessor):
                         type="compressed",
                         storage_key=key,
                         file_name="compressed.jpg",
-                        result_metadata={"bytes": len(data), "quality": 45},
+                        result_metadata={
+                            "bytes": len(data),
+                            "quality": options.quality,
+                        },
                     )
                 )
 
             elif op == "thumbnail":
-                # Square/compact thumbnail 200x200
                 thumb = img.copy()
-                thumb.thumbnail((200, 200), Image.Resampling.LANCZOS)
+                thumb.thumbnail(
+                    (options.thumbnail, options.thumbnail), Image.Resampling.LANCZOS
+                )
                 buf = BytesIO()
                 thumb.save(buf, format="JPEG", quality=75)
                 buf.seek(0)
                 data = buf.getvalue()
 
-                key = f"results/{job_id}/thumb_{uuid.uuid4().hex}.jpg"
+                key = f"results/{job_id}/{self.attempt}/thumb_{uuid.uuid4().hex}.jpg"
                 storage.upload_file(key, BytesIO(data), len(data), "image/jpeg")
 
                 results.append(
@@ -99,7 +112,11 @@ class ImageProcessor(BaseProcessor):
                         type="thumbnail",
                         storage_key=key,
                         file_name="thumbnail.jpg",
-                        result_metadata={"width": thumb.width, "height": thumb.height, "bytes": len(data)},
+                        result_metadata={
+                            "width": thumb.width,
+                            "height": thumb.height,
+                            "bytes": len(data),
+                        },
                     )
                 )
 

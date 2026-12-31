@@ -1,0 +1,9 @@
+**
+!backend/
+!backend/**
+!worker/
+!worker/**
+**/.env*
+**/.venv
+**/__pycache__
+**/*.pyc

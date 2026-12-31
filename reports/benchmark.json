@@ -1,0 +1,96 @@
+{
+  "platform": "Windows 11",
+  "python": "3.12.2",
+  "logical_cpus": 16,
+  "memory_gib": 15.7,
+  "api": {
+    "requests": 1000,
+    "elapsed_s": 14.982,
+    "rps": 66.74,
+    "error_fraction": 0.0,
+    "p50_ms": 109.65,
+    "p95_ms": 179.09,
+    "p99_ms": 245.26
+  },
+  "1": {
+    "submissions": {
+      "requests": 8,
+      "elapsed_s": 0.363,
+      "rps": 22.04,
+      "error_fraction": 0.0,
+      "p50_ms": 233.15,
+      "p95_ms": 353.28,
+      "p99_ms": 353.28
+    },
+    "overload": 503,
+    "order": [
+      "HIGH",
+      "HIGH",
+      "NORMAL",
+      "NORMAL",
+      "NORMAL",
+      "LOW",
+      "LOW",
+      "LOW"
+    ],
+    "elapsed_s": 33.068,
+    "jobs_min": 14.52,
+    "efficiency_pct": 100.0,
+    "wait_s": 16.175,
+    "service_s": 3.77
+  },
+  "2": {
+    "submissions": {
+      "requests": 8,
+      "elapsed_s": 0.478,
+      "rps": 16.73,
+      "error_fraction": 0.0,
+      "p50_ms": 375.08,
+      "p95_ms": 478.0,
+      "p99_ms": 478.0
+    },
+    "overload": 503,
+    "order": [
+      "HIGH",
+      "HIGH",
+      "NORMAL",
+      "NORMAL",
+      "NORMAL",
+      "LOW",
+      "LOW",
+      "LOW"
+    ],
+    "elapsed_s": 20.062,
+    "jobs_min": 23.93,
+    "efficiency_pct": 82.41,
+    "wait_s": 8.801,
+    "service_s": 4.52
+  },
+  "4": {
+    "submissions": {
+      "requests": 8,
+      "elapsed_s": 0.362,
+      "rps": 22.08,
+      "error_fraction": 0.0,
+      "p50_ms": 254.66,
+      "p95_ms": 360.34,
+      "p99_ms": 360.34
+    },
+    "overload": 503,
+    "order": [
+      "HIGH",
+      "HIGH",
+      "NORMAL",
+      "NORMAL",
+      "NORMAL",
+      "LOW",
+      "LOW",
+      "LOW"
+    ],
+    "elapsed_s": 18.048,
+    "jobs_min": 26.6,
+    "efficiency_pct": 45.81,
+    "wait_s": 6.09,
+    "service_s": 7.858
+  }
+}

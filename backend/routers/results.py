@@ -1,11 +1,8 @@
-from fastapi import APIRouter, Depends, HTTPException, status
-from fastapi.responses import RedirectResponse
-from sqlalchemy.ext.asyncio import AsyncSession
+from auth import database_dependency, user_dependency
+from fastapi import APIRouter, HTTPException, status
+from models import Job, ProcessingResult, User
 from sqlalchemy import select
-
-from database import get_db
-from models import ProcessingResult, Job, User
-from auth import get_current_user
+from sqlalchemy.ext.asyncio import AsyncSession
 from storage import storage
 
 router = APIRouter()
@@ -14,8 +11,8 @@ router = APIRouter()
 @router.get("/{result_id}/download")
 async def download_result(
     result_id: int,
-    current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
+    current_user: User = user_dependency,
+    db: AsyncSession = database_dependency,
 ):
     """
     Get presigned URL for processed file download.

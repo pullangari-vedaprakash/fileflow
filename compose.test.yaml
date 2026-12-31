@@ -1,0 +1,22 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: fileflow
+      POSTGRES_PASSWORD: localtest
+      POSTGRES_DB: fileflow_test
+    ports: ["127.0.0.1:55439:5432"]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "fileflow", "-d", "fileflow_test"]
+      interval: 2s
+      retries: 15
+  redis:
+    image: redis:7-alpine
+    ports: ["127.0.0.1:56389:6379"]
+  redis-fault:
+    image: redis:7-alpine
+    command: ["redis-server","--save","","--appendonly","no"]
+    ports: ["127.0.0.1:56390:6379"]
+  s3:
+    image: motoserver/moto:5.1.17
+    ports: ["127.0.0.1:55009:5000"]

@@ -7,7 +7,9 @@ services:
     plan: free
     rootDir: backend
     buildCommand: pip install -r requirements.txt
-    startCommand: uvicorn main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health/ready
+    autoDeploy: false
+    startCommand: uvicorn main:app --no-access-log --host 0.0.0.0 --port $PORT
     envVars:
       - key: DATABASE_URL
         sync: false
@@ -24,35 +26,29 @@ services:
       - key: MINIO_SECURE
         value: "true"
       - key: JWT_SECRET
-        generateValue: true
+        sync: false
       - key: JWT_ALGORITHM
         value: "HS256"
       - key: JWT_EXPIRE_MINUTES
-        value: "1440"
-
-  # 2. Asynchronous Python Worker Service
-  - type: worker
-    name: fileflow-worker
-    runtime: python
-    region: oregon
-    plan: free
-    rootDir: .
-    buildCommand: pip install -r backend/requirements.txt
-    startCommand: python worker/worker.py
-    envVars:
-      - key: DATABASE_URL
+        value: "15"
+      - key: CORS_ORIGINS
         sync: false
-      - key: REDIS_URL
-        sync: false
-      - key: MINIO_ENDPOINT
-        sync: false
-      - key: MINIO_ACCESS_KEY
-        sync: false
-      - key: MINIO_SECRET_KEY
-        sync: false
-      - key: MINIO_BUCKET
-        sync: false
-      - key: MINIO_SECURE
-        value: "true"
-      - key: PYTHONPATH
-        value: "backend:worker"
+      - key: COOKIE_SAMESITE
+        value: "none"
+      - key: NAMESPACE
+        value: "fileflow_v3"
+      - key: LEASE_SECONDS
+        value: "60"
+      - key: PENDING_LIMIT
+        value: "5"
+      - key: QUEUE_CAPACITY
+        value: "25"
+      - key: RATE_PER_MINUTE
+        value: "120"
+      - key: AUTH_PER_MINUTE
+        value: "30"
+      - key: DEBUG
+        value: "false"
+      - key: PYTHON_VERSION
+        value: "3.12.12"
+# Workers run independently on user-controlled infrastructure.

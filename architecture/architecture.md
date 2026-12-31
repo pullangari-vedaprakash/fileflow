@@ -1,3 +1,5 @@
+> Historical implementation notes. See [the current architecture](../docs/ARCHITECTURE.md) for verified behavior and limitations.
+
 # FileFlow — System Architecture & Design
 
 FileFlow is a production-grade distributed asynchronous file-processing platform engineered with priority scheduling, linear waiting-time aging, distributed worker heartbeat recovery, and real-time WebSocket progress dispatching.

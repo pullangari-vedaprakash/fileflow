@@ -1,77 +1,91 @@
-from fastapi import APIRouter, WebSocket, WebSocketDisconnect
-from typing import Dict, Set
 import asyncio
 import json
+
 import redis.asyncio as redis
-from config import get_settings
+from auth import authenticated, settings
+from database import async_session
+from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
+from limits import rate
+from queue_service import CHANNEL
 
-settings = get_settings()
 router = APIRouter()
-
-# Simple in-memory connection manager
-class ConnectionManager:
-    def __init__(self):
-        self.active_connections: Dict[int, Set[WebSocket]] = {}
-
-    async def connect(self, websocket: WebSocket, user_id: int):
-        await websocket.accept()
-        if user_id not in self.active_connections:
-            self.active_connections[user_id] = set()
-        self.active_connections[user_id].add(websocket)
-
-    def disconnect(self, websocket: WebSocket, user_id: int):
-        if user_id in self.active_connections:
-            self.active_connections[user_id].discard(websocket)
-
-    async def send_to_user(self, user_id: int, message: dict):
-        if user_id in self.active_connections:
-            dead = []
-            for ws in self.active_connections[user_id]:
-                try:
-                    await ws.send_json(message)
-                except Exception:
-                    dead.append(ws)
-            for ws in dead:
-                self.active_connections[user_id].discard(ws)
+channels = {}
 
 
-manager = ConnectionManager()
+async def authorized(token, user_id):
+    async with async_session() as db:
+        user = await authenticated(token, db)
+        return user and user.id == user_id
 
 
 @router.websocket("/ws/{user_id}")
 async def websocket_endpoint(websocket: WebSocket, user_id: int):
-    await manager.connect(websocket, user_id)
+    origin = websocket.headers.get("origin")
+    if origin and origin not in settings.cors_origins.split(","):
+        await websocket.close()
+        return
     try:
+        address = websocket.client.host if websocket.client else "unknown"
+        await rate(
+            websocket.app.state.redis, f"ip:{address}:ws", settings.auth_per_minute
+        )
+    except HTTPException:
+        await websocket.close()
+        return
+    await websocket.accept()
+    queue = asyncio.Queue(maxsize=32)
+    disconnect = None
+    try:
+        token = await asyncio.wait_for(websocket.receive_text(), 5)
+        if not await authorized(token, user_id):
+            await websocket.close(4001)
+            return
+        channels.setdefault(user_id, set()).add(queue)
+        await websocket.send_json({"type": "ready"})
+        disconnect = asyncio.create_task(websocket.receive())
         while True:
-            await websocket.receive_text()
-    except WebSocketDisconnect:
-        manager.disconnect(websocket, user_id)
-
-
-async def notify_job_update(user_id: int, job_id: int, status: str, progress: float = None, error: str = None):
-    payload = {
-        "type": "job_update",
-        "job_id": job_id,
-        "status": status,
-        "progress": progress,
-        "error": error,
-    }
-    await manager.send_to_user(user_id, payload)
+            pending = asyncio.create_task(queue.get())
+            try:
+                done, _ = await asyncio.wait(
+                    [disconnect, pending],
+                    timeout=30,
+                    return_when=asyncio.FIRST_COMPLETED,
+                )
+                if disconnect in done:
+                    return
+                event = pending.result() if pending in done else {"type": "ping"}
+            finally:
+                pending.cancel()
+            if not await authorized(token, user_id):
+                await websocket.close(4001)
+                return
+            await websocket.send_json(event)
+    except (TimeoutError, WebSocketDisconnect, OSError):
+        pass
+    finally:
+        if disconnect:
+            disconnect.cancel()
+        if user_id in channels:
+            channels[user_id].discard(queue)
+            if not channels[user_id]:
+                del channels[user_id]
 
 
 async def redis_subscriber():
-    try:
-        r = redis.from_url(settings.redis_url, decode_responses=True)
-        pubsub = r.pubsub()
-        await pubsub.subscribe("job_updates")
-        async for message in pubsub.listen():
-            if message["type"] == "message":
-                try:
-                    data = json.loads(message["data"])
-                    user_id = data.get("user_id")
-                    if user_id:
-                        await manager.send_to_user(user_id, data)
-                except Exception:
-                    pass
-    except Exception as e:
-        print(f"Redis subscriber failed: {e}")
+    while True:
+        try:
+            async with (
+                redis.from_url(settings.redis_url, decode_responses=True) as client,
+                client.pubsub() as pubsub,
+            ):
+                await pubsub.subscribe(CHANNEL)
+                async for msg in pubsub.listen():
+                    if msg["type"] != "message":
+                        continue
+                    event = json.loads(msg["data"])
+                    for queue in channels.get(event["user_id"], ()):
+                        if queue.full():
+                            queue.get_nowait()
+                        queue.put_nowait(event)
+        except (redis.RedisError, ValueError, KeyError, TypeError, OSError):
+            await asyncio.sleep(3)

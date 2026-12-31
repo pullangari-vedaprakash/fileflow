@@ -1,7 +1,7 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
 
-export default function Navbar({ user, onLogout }) {
+export default function Navbar({ live, user, onLogout }) {
   return (
     <header className="bg-white border-b border-gray-200 sticky top-0 z-30">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
@@ -14,7 +14,7 @@ export default function Navbar({ user, onLogout }) {
               <span>FileFlow</span>
             </Link>
             <span className="hidden sm:inline-block px-2 py-0.5 rounded text-xs font-medium bg-blue-50 text-blue-700 border border-blue-200">
-              Distributed Cloud
+              Workspace
             </span>
           </div>
 
@@ -23,7 +23,7 @@ export default function Navbar({ user, onLogout }) {
               <>
                 <div className="hidden sm:flex flex-col text-right">
                   <span className="text-xs font-semibold text-gray-900">{user.email}</span>
-                  <span className="text-[10px] text-emerald-600 font-medium">● Connected</span>
+                  <span className="text-xs text-slate-500">{live?"Live updates":"Syncing via API"}</span>
                 </div>
                 <button
                   onClick={onLogout}

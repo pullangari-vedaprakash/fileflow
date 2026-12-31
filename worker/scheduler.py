@@ -1,48 +1,34 @@
-from datetime import datetime, timezone
-from typing import Optional, Tuple
-import redis.asyncio as redis
+"""Shared indexes and delayed promotion. All replicas can run the same coordination loop."""
 
-# Priority weights
-PRIORITY_WEIGHTS = {
-    "HIGH": 100.0,
-    "NORMAL": 50.0,
-    "LOW": 20.0,
-}
+import asyncio
+import time
 
-# Linear priority aging rate: 1.0 point per second waited
-AGING_RATE_PER_SECOND = 1.0
-QUEUE_KEY = "job_queue"
+from cleanup import cleanup
+from config import get_settings
+from delivery import dispatch, promote, reconcile
+from recovery import recover
+from redis.exceptions import RedisError
+from sqlalchemy.exc import SQLAlchemyError
+from telemetry import event
 
 
-def calculate_ranking_score(priority: str, created_at: datetime) -> float:
-    """
-    effective_score(t) = priority_weight + AGING_RATE * (t - created_at)
-                       = [priority_weight - AGING_RATE * created_at] + AGING_RATE * t
-    Static score for Redis Sorted Set = priority_weight - AGING_RATE * timestamp
-    Popped with ZPOPMAX.
-    """
-    weight = PRIORITY_WEIGHTS.get(priority.upper(), 50.0)
-    return weight - (AGING_RATE_PER_SECOND * created_at.timestamp())
-
-
-class QueueScheduler:
-    def __init__(self, redis_client: redis.Redis):
-        self.redis = redis_client
-
-    async def enqueue(self, job_id: int, priority: str, created_at: datetime) -> float:
-        score = calculate_ranking_score(priority, created_at)
-        await self.redis.zadd(QUEUE_KEY, {str(job_id): score})
-        return score
-
-    async def dequeue(self) -> Optional[Tuple[int, float]]:
-        res = await self.redis.zpopmax(QUEUE_KEY, count=1)
-        if not res:
-            return None
-        job_id_str, score = res[0]
-        return int(job_id_str), float(score)
-
-    async def remove(self, job_id: int) -> bool:
-        return bool(await self.redis.zrem(QUEUE_KEY, str(job_id)))
-
-    async def size(self) -> int:
-        return await self.redis.zcard(QUEUE_KEY)
+async def coordinate(client, stop):
+    settings = get_settings()
+    next_repair = next_cleanup = 0
+    while not stop.is_set():
+        try:
+            await recover()
+            await dispatch(client)
+            if time.monotonic() >= next_repair:
+                await reconcile(client)
+                next_repair = time.monotonic() + settings.reconcile_seconds
+            await promote(client)
+            if settings.cleanup_enabled and time.monotonic() >= next_cleanup:
+                next_cleanup = time.monotonic() + 60
+                await cleanup()
+        except (RedisError, SQLAlchemyError, OSError, TimeoutError) as exc:
+            event("coordinator_retry", error=type(exc).__name__)
+        try:
+            await asyncio.wait_for(stop.wait(), settings.coordinator_seconds)
+        except TimeoutError:
+            pass

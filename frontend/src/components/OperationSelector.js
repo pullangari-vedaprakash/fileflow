@@ -1,14 +1,14 @@
 import React from 'react';
 
 const IMAGE_OPERATIONS = [
-  { id: 'resize', label: 'Smart Resize', desc: 'Rescales image proportionally to max 800x600' },
+  { id: 'resize', label: 'Smart Resize', desc: 'Fit within your dimensions and preserve proportions' },
   { id: 'compress', label: 'JPEG Compress', desc: 'Optimizes file weight with balanced quality' },
-  { id: 'thumbnail', label: 'Thumbnail Generation', desc: 'Creates a square 200x200 preview thumbnail' },
+  { id: 'thumbnail', label: 'Thumbnail Generation', desc: 'Create a small proportional preview' },
 ];
 
 const PDF_OPERATIONS = [
   { id: 'extract_text', label: 'Text Extraction', desc: 'Extracts full UTF-8 text contents from all pages' },
-  { id: 'generate_preview', label: 'First-Page Preview', desc: 'Renders high-res 2x PNG rendering of page 1' },
+  { id: 'generate_preview', label: 'First-Page Preview', desc: 'Render page one as a PNG' },
 ];
 
 export default function OperationSelector({ fileType, selectedOps, onToggleOp }) {

@@ -11,13 +11,13 @@ export default function DashboardPage({ jobs, onCancelJob, onRetryJob, actionLoa
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    api.get('/files/')
-      .then((res) => setFileCount(res.data.length))
+    api.get('/files/count')
+      .then((res) => setFileCount(res.data.count))
       .catch((err) => console.error('Failed to fetch files:', err))
       .finally(() => setLoading(false));
   }, []);
 
-  const activeCount = jobs.filter((j) => j.status === 'QUEUED' || j.status === 'PROCESSING').length;
+  const activeCount = jobs.filter((j) => j.status === 'RETRY_WAIT' || j.status === 'QUEUED' || j.status === 'PROCESSING').length;
   const completedCount = jobs.filter((j) => j.status === 'COMPLETED').length;
   const failedCount = jobs.filter((j) => j.status === 'FAILED').length;
 
@@ -32,9 +32,9 @@ export default function DashboardPage({ jobs, onCancelJob, onRetryJob, actionLoa
       {/* Header Banner */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-gray-900 tracking-tight">System Overview</h1>
+          <h1 className="text-2xl font-bold text-gray-900 tracking-tight">Your workspace</h1>
           <p className="text-sm text-gray-500 mt-1">
-            Real-time status of distributed asynchronous file processing pipeline
+            Track uploads, monitor active jobs and open recent results.
           </p>
         </div>
         <div className="flex items-center gap-3">

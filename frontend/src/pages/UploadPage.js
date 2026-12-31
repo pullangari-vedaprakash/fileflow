@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import api from '../api';
 import UploadZone from '../components/UploadZone';
@@ -6,6 +6,8 @@ import OperationSelector from '../components/OperationSelector';
 import PrioritySelector from '../components/PrioritySelector';
 
 export default function UploadPage({ onJobCreated }) {
+  const [parameters, configure] = useState({});
+  const submission=useRef(null);
   const [file, setFile] = useState(null);
   const [selectedOps, setSelectedOps] = useState([]);
   const [priority, setPriority] = useState('NORMAL');
@@ -15,6 +17,7 @@ export default function UploadPage({ onJobCreated }) {
 
   const handleSelectFile = (newFile) => {
     setFile(newFile);
+    configure({});
     setError('');
     // Auto-select default operation based on file type
     if (newFile.type === 'application/pdf' || newFile.name.endsWith('.pdf')) {
@@ -32,7 +35,7 @@ export default function UploadPage({ onJobCreated }) {
 
   const handleToggleOp = (opId) => {
     setSelectedOps((prev) =>
-      prev.includes(opId) ? prev.filter((o) => o !== opId) : [...prev, opId]
+      prev.includes(opId) ? prev.filter((o) => o !== opId) : [...prev, opId],
     );
   };
 
@@ -40,6 +43,10 @@ export default function UploadPage({ onJobCreated }) {
     e.preventDefault();
     if (!file) {
       setError('Please select a file to process');
+      return;
+    }
+    if (!file.size || file.size > 50 * 1024 * 1024) {
+      setError('Choose a non-empty file up to 50 MB.');
       return;
     }
     if (selectedOps.length === 0) {
@@ -61,11 +68,17 @@ export default function UploadPage({ onJobCreated }) {
       const fileId = uploadRes.data.id;
 
       // 2. Create asynchronous job
-      const jobRes = await api.post('/jobs/', {
+      const spec = {
         file_id: fileId,
         operations: selectedOps,
-        priority: priority,
-      });
+        priority,
+        parameters: Object.fromEntries(
+          Object.entries(parameters).filter(([, value]) => value !== ''),
+        ),
+      };
+      const payload=JSON.stringify(spec);
+      if(submission.current?.payload!==payload) submission.current={payload,key:crypto.randomUUID()};
+      const jobRes=await api.post('/jobs/',spec,{headers:{'Idempotency-Key':submission.current.key}});
 
       if (onJobCreated) {
         onJobCreated(jobRes.data);
@@ -81,7 +94,7 @@ export default function UploadPage({ onJobCreated }) {
   return (
     <div className="max-w-2xl mx-auto space-y-6">
       <div>
-        <h1 className="text-2xl font-bold text-gray-900 tracking-tight">Create Asynchronous Job</h1>
+        <h1 className="text-2xl font-bold text-gray-900 tracking-tight">New job</h1>
         <p className="text-sm text-gray-500 mt-1">
           Upload media, select processing transformations, and assign queue priority.
         </p>
@@ -93,12 +106,11 @@ export default function UploadPage({ onJobCreated }) {
         </div>
       )}
 
-      <form onSubmit={handleSubmit} className="bg-white border border-gray-200 rounded-2xl p-6 shadow-xs space-y-6">
-        <UploadZone
-          file={file}
-          onSelectFile={handleSelectFile}
-          onClearFile={handleClearFile}
-        />
+      <form
+        onSubmit={handleSubmit}
+        className="bg-white border border-gray-200 rounded-2xl p-6 shadow-xs space-y-6"
+      >
+        <UploadZone file={file} onSelectFile={handleSelectFile} onClearFile={handleClearFile} />
 
         {file && (
           <OperationSelector
@@ -108,10 +120,39 @@ export default function UploadPage({ onJobCreated }) {
           />
         )}
 
-        <PrioritySelector
-          selected={priority}
-          onChange={setPriority}
-        />
+        {file && (
+          <div className="grid grid-cols-2 gap-4">
+            {[
+              ['resize', 'width', 'Max width (px)', 1, 4096, 800],
+              ['resize', 'height', 'Max height (px)', 1, 4096, 600],
+              ['thumbnail', 'thumbnail', 'Thumbnail edge (px)', 16, 1024, 200],
+              ['compress', 'quality', 'JPEG quality', 10, 95, 45],
+              ['generate_preview', 'scale', 'Preview scale', 0.5, 3, 2],
+            ]
+              .filter(([op]) => selectedOps.includes(op))
+              .map(([, name, label, min, max, value]) => (
+                <label key={name} className="text-sm font-medium">
+                  {label}
+                  <input
+                    className="block mt-1 border rounded-lg p-2 w-full"
+                    type="number"
+                    min={min}
+                    max={max}
+                    step={name === 'scale' ? 0.5 : 1}
+                    required
+                    value={parameters[name] ?? value}
+                    onChange={(e) =>
+                      configure({
+                        ...parameters,
+                        [name]: e.target.value === '' ? '' : Number(e.target.value),
+                      })
+                    }
+                  />
+                </label>
+              ))}
+          </div>
+        )}
+        <PrioritySelector selected={priority} onChange={setPriority} />
 
         <div className="pt-2">
           <button
@@ -122,13 +163,24 @@ export default function UploadPage({ onJobCreated }) {
             {loading ? (
               <>
                 <svg className="animate-spin h-4 w-4 text-white" fill="none" viewBox="0 0 24 24">
-                  <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
-                  <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z"></path>
+                  <circle
+                    className="opacity-25"
+                    cx="12"
+                    cy="12"
+                    r="10"
+                    stroke="currentColor"
+                    strokeWidth="4"
+                  ></circle>
+                  <path
+                    className="opacity-75"
+                    fill="currentColor"
+                    d="M4 12a8 8 0 018-8v8H4z"
+                  ></path>
                 </svg>
-                <span>Enqueueing Job to Redis...</span>
+                <span>Submitting…</span>
               </>
             ) : (
-              <span>Submit to Distributed Queue</span>
+              <span>Start processing</span>
             )}
           </button>
         </div>

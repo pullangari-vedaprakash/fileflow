@@ -1,19 +1,19 @@
 import os
 import sys
+
 import pytest
-from httpx import AsyncClient, ASGITransport
 import redis.asyncio as redis
+from httpx import ASGITransport, AsyncClient
 
 backend_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "backend"))
 if backend_path not in sys.path:
     sys.path.insert(0, backend_path)
 
-from main import app
-from database import init_db, async_session
-from models import Job, JobStatus
 from config import get_settings
-from queue_service import QUEUE_KEY
-from sqlalchemy import select
+from database import async_session, init_db
+from main import app
+from models import Job
+from queue_service import QUEUE_KEY, member
 
 settings = get_settings()
 
@@ -40,6 +40,7 @@ async def test_job_lifecycle_and_constraints():
 
         # 2. Upload test image
         from io import BytesIO
+
         from PIL import Image
 
         img = Image.new("RGB", (50, 50), color="red")
@@ -59,7 +60,11 @@ async def test_job_lifecycle_and_constraints():
         bad_op_res = await client.post(
             "/api/jobs/",
             headers=headers,
-            json={"file_id": file_id, "operations": ["extract_text"], "priority": "HIGH"},
+            json={
+                "file_id": file_id,
+                "operations": ["extract_text"],
+                "priority": "HIGH",
+            },
         )
         assert bad_op_res.status_code == 400
 
@@ -67,7 +72,11 @@ async def test_job_lifecycle_and_constraints():
         bad_prio_res = await client.post(
             "/api/jobs/",
             headers=headers,
-            json={"file_id": file_id, "operations": ["resize"], "priority": "SUPER_HIGH"},
+            json={
+                "file_id": file_id,
+                "operations": ["resize"],
+                "priority": "SUPER_HIGH",
+            },
         )
         assert bad_prio_res.status_code == 400
 
@@ -75,7 +84,11 @@ async def test_job_lifecycle_and_constraints():
         create_res = await client.post(
             "/api/jobs/",
             headers=headers,
-            json={"file_id": file_id, "operations": ["resize", "thumbnail"], "priority": "HIGH"},
+            json={
+                "file_id": file_id,
+                "operations": ["resize", "thumbnail"],
+                "priority": "HIGH",
+            },
         )
         assert create_res.status_code == 201
         job_data = create_res.json()
@@ -84,13 +97,13 @@ async def test_job_lifecycle_and_constraints():
         assert job_data["priority"] == "HIGH"
 
         # Verify job is present in Redis sorted set
-        score = await r.zscore(QUEUE_KEY, str(job_id))
+        score = await r.zscore(QUEUE_KEY, member(job_id))
         assert score is not None
 
         # 6. Cancel queued job -> 200 and removed from Redis
         cancel_res = await client.post(f"/api/jobs/{job_id}/cancel", headers=headers)
         assert cancel_res.status_code == 200
-        cancelled_score = await r.zscore(QUEUE_KEY, str(job_id))
+        cancelled_score = await r.zscore(QUEUE_KEY, member(job_id))
         assert cancelled_score is None
 
         # Cancelling already cancelled job -> 400
@@ -98,31 +111,34 @@ async def test_job_lifecycle_and_constraints():
         assert cancel_again.status_code == 400
 
         # 7. Retry cancelled job should be rejected (only FAILED can be retried) -> 400
-        retry_cancelled = await client.post(f"/api/jobs/{job_id}/retry", headers=headers)
+        retry_cancelled = await client.post(
+            f"/api/jobs/{job_id}/retry", headers=headers
+        )
         assert retry_cancelled.status_code == 400
 
-        # 8. Set job status to FAILED in DB and test retry behavior
+        new_job = await client.post(
+            "/api/jobs/",
+            headers=headers,
+            json={"file_id": file_id, "operations": ["resize"]},
+        )
+        jid = new_job.json()["id"]
         async with async_session() as session:
-            db_job = (await session.execute(select(Job).where(Job.id == job_id))).scalar_one()
-            db_job.status = JobStatus.FAILED.value
-            db_job.retry_count = 0
+            job = await session.get(Job, jid)
+            job.status = "PROCESSING"
+            await session.flush()
+            job.status = "FAILED"
+            job.retry_count = 3
             await session.commit()
-
-        # Retry 1 -> 200, retry_count becomes 1
-        r1 = await client.post(f"/api/jobs/{job_id}/retry", headers=headers)
-        assert r1.status_code == 200
-        assert r1.json()["retry_count"] == 1
-
-        # Simulate job failed again up to max_retries = 3
-        async with async_session() as session:
-            db_job = (await session.execute(select(Job).where(Job.id == job_id))).scalar_one()
-            db_job.status = JobStatus.FAILED.value
-            db_job.retry_count = 3
-            await session.commit()
-
-        # 4th retry exceeds limit -> 400
-        r_over = await client.post(f"/api/jobs/{job_id}/retry", headers=headers)
-        assert r_over.status_code == 400
-        assert "Maximum retry limit" in r_over.json()["detail"]
-
+        retry = await client.post(f"/api/jobs/{jid}/retry", headers=headers)
+        assert retry.status_code == 200 and retry.json()["retry_count"] == 0
+        assert (
+            await client.post(f"/api/jobs/{jid}/retry", headers=headers)
+        ).status_code == 400
+        events = (await client.get(f"/api/jobs/{jid}/history", headers=headers)).json()
+        assert [e["status"] for e in events] == [
+            "QUEUED",
+            "PROCESSING",
+            "FAILED",
+            "QUEUED",
+        ]
     await r.aclose()
