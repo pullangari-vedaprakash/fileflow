@@ -1,5 +1,9 @@
 # FileFlow
 
+[Open FileFlow](https://fileflow-iota.vercel.app) · [API readiness](https://fileflow-api-ldp8.onrender.com/health/ready) · [Release evidence](reports/FINAL_RELEASE_ACCEPTANCE.md)
+
+**Demo availability** — Vercel serves the UI and Render hosts the API. Jobs wait in the queue between supervised [worker sessions](docs/DEPLOYMENT.md#running-a-demo).
+
 FileFlow processes JPG, PNG, WebP and PDF files in background workers. Submit a job, choose priority, follow live progress and download the generated results. PostgreSQL records ownership and job history, Redis schedules work and broadcasts progress, and S3-compatible storage holds file contents.
 
 [Final local audit](reports/FINAL_ACCEPTANCE.md) · [Phase 3](reports/PHASE_3_ACCEPTANCE.md) · [Benchmarks](docs/BENCHMARKS.md) · [Phase 2 acceptance](reports/PHASE_2_ACCEPTANCE.md) · [Audit](reports/AUDIT.md) · [Phase 1 evidence](reports/PHASE_1_ACCEPTANCE.md) · [Architecture](docs/ARCHITECTURE.md) · [Decisions](docs/DECISIONS.md) · [Roadmap](ROADMAP.md)
@@ -58,9 +62,9 @@ docker compose --env-file compose.local.env stop
 
 The batch submits four jobs, validates ten downloads and queries local PostgreSQL through Compose. It requires four completed attempts and overlapping execution on two distinct worker IDs. Synthetic records and local volumes survive stop.
 
-## Managed configuration (awaiting separate approval)
+## Managed configuration
 
-Keep all managed probes, changes and deployments on hold. The following notes are for future use only.
+Use isolated services for development. Coordinate production changes with the owner.
 
 Preserve existing files. Process variables override the root .env, which overrides backend/.env. See [.env.example](.env.example) for names. Never paste secrets into logs, tickets or frontend variables. The optional `python backend/check_services.py` probe performs schema introspection, Redis TLS PING, a bucket existence check and public HTTP checks. It never starts a worker or runs migrations.
 
@@ -68,7 +72,7 @@ Before any managed upgrade, back up the database, compare schema and indexes, re
 
 For an approved deployment, install backend/requirements.txt, set DEBUG=false, supply a private JWT_SECRET, set MINIO_SECURE=true, use rediss and allow only the exact frontend origin in CORS_ORIGINS. For separate HTTPS sites evaluate COOKIE_SAMESITE=none and browser third-party cookie restrictions. Build React with REACT_APP_API_URL pointing at the public HTTPS API ending in /api. React derives the secure socket URL. The Render blueprint defines the API only. Workers run separately.
 
-Once the managed environment is ready, run the API with `uvicorn main:app --no-access-log --port 58080` from backend. A worker can run independently from the root with `python worker/worker.py` after installing worker/requirements.txt. This consumes the configured queue. Only start it intentionally, keep the machine awake and stop it after pending jobs finish. Continuous polling consumes Redis commands. Managed deployment and continuous worker hosting have not been verified.
+Once the managed environment is ready, run the API with `uvicorn main:app --no-access-log --port 58080` from backend. A worker can run independently from the root with `python worker/worker.py` after installing worker/requirements.txt. This consumes the configured queue. Only start it intentionally, keep the machine awake and stop it after pending jobs finish. Continuous polling consumes Redis commands. The release used local workers connected to managed services.
 
 ## API guide
 
@@ -107,4 +111,4 @@ Enter that token in the dashboard. Counts refresh every five seconds. For Promet
 
 [High-level design](docs/HLD.md) · [Low-level design](docs/LLD.md) · [Database](docs/DATABASE.md) · [API](docs/API.md) · [Security](docs/SECURITY.md) · [Testing](docs/TESTING.md) · [Deployment checklist](docs/DEPLOYMENT.md) · [Interview guide and resume](docs/INTERVIEW_GUIDE.md)
 
-Run `python -m tests.benchmark` separately on the isolated test profile for the eight-user experiment. It updates reports/benchmark.json. The faults suite interrupts the local test database. Run it alone. All reported results are local. Cloud access, migrations, deployment and remote CI remain pending.
+Run `python -m tests.benchmark` separately on the isolated test profile for the eight-user experiment. It updates reports/benchmark.json. The faults suite interrupts the local test database. Run it alone. Benchmark results are local. See the release report for hosted checks.

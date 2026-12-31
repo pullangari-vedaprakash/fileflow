@@ -31,6 +31,7 @@ Local verification passed 37 backend tests, browser and process recovery scenari
 - [x] Local workflow checks, production builds, dependency review, architecture and interview material.
 - [x] [Phase 3 evidence](reports/PHASE_3_ACCEPTANCE.md) and [final audit](reports/FINAL_ACCEPTANCE.md).
 
-## Cloud verification after local approval
+## Production release · 31 December 2026
 
-All three phases approved locally. [Cloud verification](reports/CLOUD_VERIFICATION.md) covers the Neon TLS fix, local legacy rehearsal, successful dedicated Redis and R2 browser checks, 12 missing legacy inputs and public host versions. Follow the [deployment gates](docs/DEPLOYMENT.md). Await explicit approval before any managed change, push, migration or release.
+- [x] [Cloud checks](reports/CLOUD_VERIFICATION.md), encrypted backup, restore rehearsal and Neon revision 003.
+- [x] Hosted CI, Render and Vercel deployment, controlled worker sessions and [cloud acceptance](reports/FINAL_RELEASE_ACCEPTANCE.md).

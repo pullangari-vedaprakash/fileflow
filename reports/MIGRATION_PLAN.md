@@ -1,5 +1,7 @@
 # FileFlow migration approval packet · 31 December 2026
 
+> Historical preflight. See [release results](FINAL_RELEASE_ACCEPTANCE.md) for the completed cutover and current operating state.
+
 **Hold production changes.** A real Neon backup has been restored, migrated and recovered locally. No hosted row, service, configuration, secret or queue was changed. No worker was started against the managed database. No push or deployment occurred. Account-specific quota headroom is still unconfirmed.
 
 ## Backup and recovery evidence

@@ -1,5 +1,7 @@
 # FileFlow cloud verification · 31 December 2026
 
+> Historical preflight. See [release results](FINAL_RELEASE_ACCEPTANCE.md) for the completed cutover and current operating state.
+
 **Managed service connectivity passed. Hold deployment for legacy data review and migration approval.** Both credential files were checked. The new dedicated Redis connection and updated R2 policy work. No production application was started, managed database changed, hosted settings edited, code pushed or deployment executed. No paid resource was added.
 
 ## Current verification
